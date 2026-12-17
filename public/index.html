@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CloudPulse — Cloud Instance Manager</title>
+  <style>
+    * { box-sizing: border-box; font-family: 'Segoe UI', sans-serif; }
+    body { margin: 0; background: #0f172a; color: #e2e8f0; padding: 24px; }
+    .container { max-width: 1000px; margin: auto; }
+    .header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
+    .badge { background: #064e3b; color: #34d399; padding: 6px 12px; border-radius: 20px; font-size: 13px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-bottom: 22px; }
+    .card { background: #1e293b; padding: 16px; border-radius: 10px; border: 1px solid #334155; }
+    .card h4 { margin: 0 0 6px; color: #94a3b8; font-size: 13px; }
+    .card .val { font-size: 26px; font-weight: bold; color: #38bdf8; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+    input, select, button { padding: 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; }
+    button { background: #2563eb; border: none; cursor: pointer; font-weight: bold; }
+    button:hover { background: #1d4ed8; }
+    table { width: 100%; border-collapse: collapse; margin-top: 14px; }
+    th, td { text-align: left; padding: 12px; border-bottom: 1px solid #334155; font-size: 14px; }
+    th { color: #94a3b8; }
+    .status-Running { color: #34d399; font-weight: bold; }
+    .status-Stopped { color: #fbbf24; font-weight: bold; }
+    .btn-sm { padding: 6px 10px; font-size: 12px; margin-right: 6px; }
+    .btn-stop { background: #d97706; }
+    .btn-start { background: #059669; }
+    .btn-del { background: #dc2626; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h2>☁️ CloudPulse — Cloud Resource Console</h2>
+      <span id="healthBadge" class="badge">Checking Cloud API...</span>
+    </div>
+
+    <div class="stats">
+      <div class="card"><h4>Total Instances</h4><div class="val" id="totalCount">0</div></div>
+      <div class="card"><h4>Running VMs</h4><div class="val" id="runningCount">0</div></div>
+      <div class="card"><h4>Allocated vCPUs</h4><div class="val" id="totalVcpu">0</div></div>
+      <div class="card"><h4>Allocated RAM (GB)</h4><div class="val" id="totalRam">0</div></div>
+    </div>
+
+    <div class="card" style="margin-bottom: 22px;">
+      <h3 style="margin:0;">🚀 Launch New Cloud Instance</h3>
+      <div class="form-grid">
+        <input id="name" placeholder="Instance Name (e.g. web-prod-01)" />
+        <select id="provider">
+          <option value="AWS">AWS (EC2)</option>
+          <option value="Azure">Microsoft Azure</option>
+          <option value="GCP">Google Cloud</option>
+          <option value="DigitalOcean">DigitalOcean</option>
+        </select>
+        <select id="region">
+          <option value="ap-south-1 (Mumbai)">ap-south-1 (Mumbai)</option>
+          <option value="ap-southeast-1 (Singapore)">ap-southeast-1 (Singapore)</option>
+          <option value="us-east-1 (Virginia)">us-east-1 (Virginia)</option>
+        </select>
+        <input id="vcpu" type="number" value="2" min="1" placeholder="vCPUs" />
+        <input id="ram_gb" type="number" value="4" min="1" placeholder="RAM (GB)" />
+        <button onclick="launchInstance()">+ Launch VM</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0;">🖥️ Active Cloud Instances</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Instance Name</th>
+            <th>Provider</th>
+            <th>Region</th>
+            <th>Specs</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="instanceTable"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    async function loadHealth() {
+      const res = await fetch('/api/health');
+      const data = await res.json();
+      document.getElementById('healthBadge').innerText =
+        `● ${data.status} | ${data.runtime} | RAM: ${data.memory_mb} MB`;
+    }
+
+    async function loadInstances() {
+      const res = await fetch('/api/instances');
+      const list = await res.json();
+      let running = 0, vcpus = 0, ram = 0;
+
+      document.getElementById('instanceTable').innerHTML = list.map(vm => {
+        if (vm.status === 'Running') {
+          running++;
+          vcpus += vm.vcpu;
+          ram += vm.ram_gb;
+        }
+        const nextStatus = vm.status === 'Running' ? 'Stopped' : 'Running';
+        const btnClass = vm.status === 'Running' ? 'btn-stop' : 'btn-start';
+        const btnText = vm.status === 'Running' ? 'Stop' : 'Start';
+        return `
+          <tr>
+            <td><b>${vm.name}</b></td>
+            <td>${vm.provider}</td>
+            <td>${vm.region}</td>
+            <td>${vm.vcpu} vCPU / ${vm.ram_gb} GB</td>
+            <td class="status-${vm.status}">● ${vm.status}</td>
+            <td>
+              <button class="btn-sm ${btnClass}" onclick="toggleStatus(${vm.id}, '${nextStatus}')">${btnText}</button>
+              <button class="btn-sm btn-del" onclick="deleteVM(${vm.id})">Terminate</button>
+            </td>
+          </tr>`;
+      }).join('');
+
+      document.getElementById('totalCount').innerText = list.length;
+      document.getElementById('runningCount').innerText = running;
+      document.getElementById('totalVcpu').innerText = vcpus;
+      document.getElementById('totalRam').innerText = ram;
+    }
+
+    async function launchInstance() {
+      const name = document.getElementById('name').value.trim();
+      if (!name) return alert('Enter an instance name!');
+      await fetch('/api/instances', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          provider: document.getElementById('provider').value,
+          region: document.getElementById('region').value,
+          vcpu: document.getElementById('vcpu').value,
+          ram_gb: document.getElementById('ram_gb').value
+        })
+      });
+      document.getElementById('name').value = '';
+      loadInstances();
+    }
+
+    async function toggleStatus(id, status) {
+      await fetch(`/api/instances/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status })
+      });
+      loadInstances();
+    }
+
+    async function deleteVM(id) {
+      await fetch(`/api/instances/${id}`, { method: 'DELETE' });
+      loadInstances();
+    }
+
+    loadHealth();
+    loadInstances();
+  </script>
+</body>
+</html>
